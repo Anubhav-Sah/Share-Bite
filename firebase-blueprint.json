@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile information and role.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["donor", "receiver", "admin"] },
+        "verified": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "strikeCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "role", "createdAt"]
+    },
+    "FoodListing": {
+      "title": "Food Listing",
+      "description": "Information about food being donated.",
+      "type": "object",
+      "properties": {
+        "donorId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "foodType": { "type": "string", "enum": ["veg", "nonveg"] },
+        "quantityTotal": { "type": "number" },
+        "quantityAvailable": { "type": "number" },
+        "location": { "type": "string" },
+        "pickupStart": { "type": "string", "format": "date-time" },
+        "pickupEnd": { "type": "string", "format": "date-time" },
+        "expiryTime": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["ACTIVE", "FULL", "EXPIRED", "CLOSED_BY_DONOR", "BLOCKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["donorId", "title", "quantityTotal", "quantityAvailable", "pickupStart", "pickupEnd", "expiryTime", "status", "createdAt"]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "A claim for food from a listing.",
+      "type": "object",
+      "properties": {
+        "foodId": { "type": "string" },
+        "donorId": { "type": "string" },
+        "receiverId": { "type": "string" },
+        "quantity": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "PICKED", "CANCELLED", "NO_SHOW"] },
+        "reservedAt": { "type": "string", "format": "date-time" },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "pickedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["foodId", "receiverId", "quantity", "status", "reservedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "A report filed against a user or listing.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "type": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "RESOLVED", "DISMISSED"] }
+      },
+      "required": ["reporterId", "targetId", "type", "reason", "status"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "User",
+      "description": "Collection of user profiles."
+    },
+    "foods/{foodId}": {
+      "schema": "FoodListing",
+      "description": "Collection of available food donations."
+    },
+    "reservations/{reservationId}": {
+      "schema": "Reservation",
+      "description": "Collection of food reservations."
+    },
+    "reports/{reportId}": {
+      "schema": "Report",
+      "description": "Collection of reports for administration."
+    }
+  }
+}

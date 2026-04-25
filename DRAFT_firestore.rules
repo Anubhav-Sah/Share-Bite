@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Entity Validations ---
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'email', 'role', 'createdAt']) &&
+             data.keys().size() == 8 && // name, email, phone, role, verified, rating, strikeCount, createdAt
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.email is string && data.email == request.auth.token.email &&
+             data.role in ['donor', 'receiver', 'admin'] &&
+             data.verified is bool &&
+             data.rating is number &&
+             data.strikeCount is number &&
+             data.createdAt == request.time;
+    }
+
+    function isValidFood(data) {
+      return data.keys().hasAll(['donorId', 'title', 'quantityTotal', 'quantityAvailable', 'status', 'createdAt', 'expiryTime', 'pickupStart', 'pickupEnd']) &&
+             data.donorId == request.auth.uid &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.quantityTotal is number && data.quantityTotal > 0 &&
+             data.quantityAvailable is number && data.quantityAvailable >= 0 && data.quantityAvailable <= data.quantityTotal &&
+             data.status in ['ACTIVE', 'FULL', 'EXPIRED', 'CLOSED_BY_DONOR', 'BLOCKED'] &&
+             data.createdAt == request.time &&
+             data.expiryTime is timestamp &&
+             data.pickupStart is timestamp &&
+             data.pickupEnd is timestamp &&
+             data.pickupEnd > data.pickupStart;
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll(['foodId', 'receiverId', 'quantity', 'status', 'reservedAt']) &&
+             data.receiverId == request.auth.uid &&
+             data.quantity is number && data.quantity > 0 &&
+             data.status in ['PENDING', 'PICKED', 'CANCELLED', 'NO_SHOW'] &&
+             data.reservedAt == request.time;
+    }
+
+    // --- Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin(); // Only admins can list all users
+      
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUser(incoming());
+      
+      allow update: if isSignedIn() && request.auth.uid == userId && (
+        // Only allow updating specific fields, prevent role tampering
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone']) &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt
+      ) || isAdmin();
+    }
+
+    match /foods/{foodId} {
+      allow get: if true; // Publicly viewable
+      allow list: if true; // Publicly searchable
+      
+      allow create: if isSignedIn() && isEmailVerified() && isValidFood(incoming()) && 
+                       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'donor';
+      
+      allow update: if isSignedIn() && (
+        (request.auth.uid == existing().donorId && (
+          // Donor Action: Edit details before reservations? Or just close?
+          // Let's assume they can edit title/description or close
+          incoming().diff(existing()).affectedKeys().hasAny(['title', 'description', 'status']) &&
+          incoming().quantityAvailable == existing().quantityAvailable && // Prevents manual quantity hack
+          incoming().donorId == existing().donorId &&
+          incoming().createdAt == existing().createdAt
+        )) || 
+        // Reservation Engine Update (Needs to be atomic via transaction in app, but rules check consistency)
+        (incoming().diff(existing()).affectedKeys().hasOnly(['quantityAvailable', 'updatedAt', 'status']) &&
+         incoming().quantityAvailable >= 0 &&
+         incoming().updatedAt == request.time) ||
+        isAdmin()
+      );
+    }
+
+    match /reservations/{reservationId} {
+      allow get: if isSignedIn() && (request.auth.uid == resource.data.receiverId || request.auth.uid == get(/databases/$(database)/documents/foods/$(resource.data.foodId)).data.donorId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.receiverId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() && isEmailVerified() && isValidReservation(incoming()) &&
+                       get(/databases/$(database)/documents/foods/$(incoming().foodId)).data.status == 'ACTIVE' &&
+                       get(/databases/$(database)/documents/foods/$(incoming().foodId)).data.quantityAvailable >= incoming().quantity;
+      
+      allow update: if isSignedIn() && (
+        (request.auth.uid == existing().receiverId && (
+          // Receiver Action: Cancel or Mark Picked
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledAt', 'pickedAt']) &&
+          (
+            (incoming().status == 'CANCELLED' && incoming().cancelledAt == request.time) ||
+            (incoming().status == 'PICKED' && incoming().pickedAt == request.time)
+          )
+        )) ||
+        isAdmin()
+      );
+    }
+
+    match /reports/{reportId} {
+      allow create: if isSignedIn();
+      allow read: if isAdmin();
+    }
+  }
+}
